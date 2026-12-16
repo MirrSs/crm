@@ -36,15 +36,25 @@ services:
             - "8100:8100"
         env_file:
             - .env
+        environment:
+            - CHATS_POSTGRES_USER=dev
+            - CHATS_POSTGRES_PASSWORD=1010
+            - CHATS_POSTGRES_DB=chats-db
+            - CHATS_POSTGRES_HOST=chats-db
+            - CHATS_POSTGRES_PORT=5432
         depends_on:
             - "chats-db"
 
     chats-db:
         image: postgres:12.0-alpine
         volumes:
-            - "chats_postgres_data:${POSTGRES_DATA}"
+            - "chats_postgres_data:${CHATS_POSTGRES_DATA}"
         env_file:
             - .env
+        environment:
+            - POSTGRES_USER=dev
+            - POSTGRES_PASSWORD=1010
+            - POSTGRES_DB=chats-db
         ports:
             - "5542:5432"
 

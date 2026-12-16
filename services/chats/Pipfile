@@ -12,6 +12,7 @@ asyncpg = "*"
 psycopg2-binary = "*"
 uvicorn = "*"
 python-multipart = "*"
+greenlet = "*"
 
 [dev-packages]
 
