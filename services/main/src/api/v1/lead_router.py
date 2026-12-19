@@ -1,6 +1,7 @@
-from fastapi import APIRouter, Depends, status, Query
+from fastapi import APIRouter, Depends, status, Query, HTTPException
 from typing import Optional
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select, and_
 
 from db.postgres.db import get_session
 from fastapi import Security
@@ -12,9 +13,19 @@ from schemas.lead_schema import (
     LeadSchema,
     FilterLeadSchema,
     ListLeadSchema,
+    LeadConvertRequest,
+    LeadConvertResponse,
 )
+from schemas.deal_schema import CreateDealSchema
 from managers.lead_manager import LeadManager
+from managers.deal_manager import DealManager
+from managers.company_manager import CompanyManager
+from managers.contact_manager import ContactManager
 from models.lead_model import Lead
+from models.company_model import Company
+from models.contact_model import Contact
+from models.deal_model import Deal
+from services.history_service import HistoryService
 
 
 lead_router = APIRouter(tags=["leads"])
@@ -124,5 +135,110 @@ async def delete_lead(
             from fastapi import HTTPException
             raise HTTPException(status_code=404, detail="Object not found")
         return await LeadManager.delete(id=lead_id, session=session)
+
+
+@lead_router.post(
+    "/leads/{lead_id}/convert/",
+    response_model=LeadConvertResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def convert_lead(
+    lead_id: int,
+    payload: LeadConvertRequest,
+    user = Security(AuthService.get_current_user, scopes=["leads", "deals"]),
+    session: AsyncSession = Depends(get_session),
+) -> LeadConvertResponse:
+    async with transaction(session):
+        lead = await LeadManager.retrieve(id=lead_id, session=session)
+        if getattr(lead, "account_id", None) != user.account_id:
+            raise HTTPException(status_code=404, detail="Object not found")
+        if getattr(lead, "converted_deal_id", None) is not None:
+            raise HTTPException(status_code=400, detail="Lead already converted")
+
+        # Find or create company by company_name within account
+        company_id = None
+        if lead.company_name:
+            stmt = select(Company).where(
+                and_(Company.account_id == lead.account_id, Company.name == lead.company_name)
+            )
+            res = await session.execute(stmt)
+            company = res.scalars().first()
+            if company is None:
+                company = await CompanyManager.create(
+                    input_data={
+                        "name": lead.company_name,
+                        "account_id": lead.account_id,
+                        "owner_user_id": payload.owner_user_id or user.id,
+                    },
+                    session=session,
+                )
+            company_id = company.id
+
+        # Find or create contact by email within account
+        contact_id = None
+        if lead.email:
+            stmt = select(Contact).where(
+                and_(Contact.account_id == lead.account_id, Contact.email == lead.email)
+            )
+            res = await session.execute(stmt)
+            contact = res.scalars().first()
+            if contact is None:
+                contact = await ContactManager.create(
+                    input_data={
+                        "first_name": lead.first_name,
+                        "last_name": lead.last_name,
+                        "email": lead.email,
+                        "phone": lead.phone,
+                        "position": None,
+                        "company_id": company_id,
+                        "account_id": lead.account_id,
+                        "owner_user_id": payload.owner_user_id or user.id,
+                    },
+                    session=session,
+                )
+            contact_id = contact.id
+
+        deal_name = payload.name or f"{lead.first_name or ''} {lead.last_name or ''}".strip() or lead.company_name or "Сделка"
+        deal_data = {
+            "name": deal_name,
+            "amount": None,
+            "currency": None,
+            "expected_close_date": payload.expected_close_date,
+            "account_id": lead.account_id,
+            "company_id": company_id,
+            "contact_id": contact_id,
+            "pipeline_id": payload.pipeline_id,
+            "stage_id": payload.stage_id,
+            "owner_user_id": payload.owner_user_id or user.id,
+            "order_index": 0,
+        }
+        deal = await DealManager.create(input_data=deal_data, session=session)
+
+        # Mark lead as converted
+        await LeadManager.update(
+            session=session,
+            pk=lead_id,
+            input_data={
+                "status": "converted",
+                "converted_deal_id": deal.id,
+            },
+        )
+
+        await HistoryService.log(
+            session=session,
+            entity_type="leads",
+            entity_id=lead_id,
+            action="convert",
+            account_id=lead.account_id,
+            user_id=user.id,
+            changes=[{"field": "converted_deal_id", "old": None, "new": deal.id}],
+            meta={"deal_id": deal.id, "pipeline_id": payload.pipeline_id, "stage_id": payload.stage_id},
+        )
+
+    return LeadConvertResponse(
+        lead_id=lead_id,
+        deal_id=deal.id,
+        deal=deal,
+    )
 
 

@@ -46,7 +46,10 @@ const nav = [
     <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M12 12c2.7 0 8 1.3 8 4v4H4v-4c0-2.7 5.3-4 8-4zm0-2a4 4 0 1 1 .001-8.001A4 4 0 0 1 12 10z"/></svg>
   ) },
   { href: '/settings/custom-fields', label: 'Пользовательские поля', icon: (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M3 7h14v2H3V7zm0 4h18v2H3v-2zm0 4h10v2H3v-2z"/></svg>
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M3 7h14v2H3V7zm0 4h18v2H3v-4zm0 4h10v2H3v-4z"/></svg>
+  ) },
+  { href: '/reports/funnel', label: 'Воронка продаж', icon: (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M3 3h18v18H3V3zm16 16h-4v-4h4v4zm-8-4h4v-8h-4v8zm-4 0h4v-4H7v4z"/></svg>
   ) },
   { href: '/reports/users', label: 'Отчёты', icon: (
     <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M5 9h3v10H5V9zm5-4h3v14h-3V5zm5 7h3v7h-3v-7z"/></svg>

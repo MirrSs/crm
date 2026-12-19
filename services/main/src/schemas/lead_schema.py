@@ -1,7 +1,8 @@
 from pydantic import BaseModel, Field
 from typing import Optional, List
-from datetime import datetime
+from datetime import date, datetime
 from schemas.pagination_schema import Pagination
+from schemas.deal_schema import DealSchema
 
 
 class CreateLeadSchema(BaseModel):
@@ -32,6 +33,7 @@ class LeadSchema(BaseModel):
     notes: Optional[str] = None
     account_id: Optional[int] = None
     owner_user_id: Optional[int] = None
+    converted_deal_id: Optional[int] = None
     created_at: datetime | None = None
     updated_at: datetime | None = None
 
@@ -52,5 +54,22 @@ class FilterLeadSchema(BaseModel):
 class ListLeadSchema(BaseModel):
     pagination: Pagination
     leads: List[LeadSchema]
+
+
+class LeadConvertRequest(BaseModel):
+    pipeline_id: int
+    stage_id: int
+    name: Optional[str] = Field(default=None, max_length=256)
+    expected_close_date: Optional[date] = None
+    owner_user_id: Optional[int] = None
+
+
+class LeadConvertResponse(BaseModel):
+    lead_id: int
+    deal_id: int
+    deal: DealSchema
+
+    class Config:
+        from_attributes = True
 
 

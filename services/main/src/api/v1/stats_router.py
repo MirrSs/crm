@@ -1,7 +1,8 @@
+from typing import Optional
 from fastapi import APIRouter, Depends, Query, Security
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func
-from datetime import datetime
+from sqlalchemy import select, func, and_
+from datetime import datetime, date
 
 from db.postgres.db import get_session
 from services.auth_service import AuthService
@@ -9,7 +10,13 @@ from models.deal_model import Deal
 from models.lead_model import Lead
 from models.activity_model import Activity
 from models.user_model import User
-from schemas.stats_schema import UserStatsResponse, UserStatsItem
+from models.stage_model import Stage
+from schemas.stats_schema import (
+    UserStatsResponse,
+    UserStatsItem,
+    FunnelStatsResponse,
+    FunnelStageItem,
+)
 
 
 stats_router = APIRouter(tags=["stats"])
@@ -64,5 +71,73 @@ async def users_stats(
             )
 
     return UserStatsResponse(start=start, end=end, items=items)
+
+
+@stats_router.get("/stats/funnel/", response_model=FunnelStatsResponse)
+async def funnel_stats(
+    start: date = Query(...),
+    end: date = Query(...),
+    pipeline_id: Optional[int] = Query(None),
+    user = Security(AuthService.get_current_user, scopes=["accounts"]),
+    session: AsyncSession = Depends(get_session),
+) -> FunnelStatsResponse:
+    where = [
+        Deal.account_id == user.account_id,
+        Deal.created_at >= datetime.combine(start, datetime.min.time()),
+        Deal.created_at <= datetime.combine(end, datetime.max.time()),
+    ]
+    if pipeline_id is not None:
+        where.append(Deal.pipeline_id == pipeline_id)
+
+    # Aggregate per stage
+    q = (
+        select(
+            Deal.stage_id.label("stage_id"),
+            func.count(Deal.id).label("deals_count"),
+            func.coalesce(func.sum(Deal.amount), 0).label("deals_amount"),
+        )
+        .where(*where)
+        .group_by(Deal.stage_id)
+    )
+    rows = (await session.execute(q)).all()
+
+    stage_ids = [r[0] for r in rows]
+    stages_map = {}
+    if stage_ids:
+        stages_res = (
+            await session.execute(select(Stage).where(Stage.id.in_(stage_ids)))
+        ).scalars().all()
+        stages_map = {s.id: s for s in stages_res}
+
+    items = []
+    total_closed = 0
+    total_won = 0
+    for stage_id, deals_count, deals_amount in rows:
+        stage = stages_map.get(stage_id)
+        stage_name = stage.name if stage else None
+        is_won = bool(getattr(stage, "is_closed_won", False))
+        is_lost = bool(getattr(stage, "is_closed_lost", False))
+        deals_amount = float(deals_amount or 0)
+        if is_won:
+            total_won += 1
+        if is_won or is_lost:
+            total_closed += 1
+        items.append(
+            FunnelStageItem(
+                stage_id=stage_id,
+                stage_name=stage_name,
+                is_closed_won=is_won,
+                is_closed_lost=is_lost,
+                deals_count=int(deals_count),
+                deals_amount=deals_amount,
+            )
+        )
+
+    win_rate = (total_won / total_closed * 100) if total_closed else 0.0
+    for item in items:
+        item.win_rate = win_rate
+        item.avg_deal_size = (item.deals_amount / item.deals_count) if item.deals_count else 0.0
+
+    return FunnelStatsResponse(start=start, end=end, pipeline_id=pipeline_id, items=items)
 
 

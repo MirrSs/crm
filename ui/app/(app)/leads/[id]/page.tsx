@@ -4,8 +4,10 @@ import { createPortal } from 'react-dom'
 import { useParams, useRouter } from 'next/navigation'
 import { api } from '@/lib/api'
 
-type Lead = { id: number; first_name?: string; last_name?: string; email?: string; phone?: string; owner_user_id?: number; company_name?: string; source?: string; status?: string; notes?: string }
+type Lead = { id: number; first_name?: string; last_name?: string; email?: string; phone?: string; owner_user_id?: number; company_name?: string; source?: string; status?: string; notes?: string; converted_deal_id?: number }
 type User = { id: number; name?: string; email?: string }
+type Pipeline = { id: number; name: string }
+type Stage = { id: number; name: string; pipeline_id: number }
 
 export default function LeadCardPage() {
   const params = useParams() as { id: string }
@@ -19,6 +21,12 @@ export default function LeadCardPage() {
   const [showHistory, setShowHistory] = useState(false)
   const [historyItems, setHistoryItems] = useState<any[]>([])
   const [historyLoading, setHistoryLoading] = useState(false)
+  const [convertOpen, setConvertOpen] = useState<boolean>(false)
+  const [convertLoading, setConvertLoading] = useState<boolean>(false)
+  const [convertPipeline, setConvertPipeline] = useState<number | ''>('')
+  const [convertStage, setConvertStage] = useState<number | ''>('')
+  const [pipelines, setPipelines] = useState<Pipeline[]>([])
+  const [stages, setStages] = useState<Stage[]>([])
   const id = Number(params.id)
 
   useEffect(() => {
@@ -28,6 +36,13 @@ export default function LeadCardPage() {
       setDraft(data as any)
       const u = await api.get('/api/v1/users/', { params: { page: 1, limit: 100 } })
       setUsers((u.data as any).users || [])
+      const [pRes, sRes] = await Promise.all([
+        api.get('/api/v1/pipelines/', { params: { page: 1, limit: 100 } }),
+        api.get('/api/v1/stages/', { params: { page: 1, limit: 100 } }),
+      ])
+      setPipelines((pRes.data as any).pipelines || [])
+      const allStages: Stage[] = ((sRes.data as any).stages || [])
+      setStages(allStages)
     })()
   }, [id])
 
@@ -38,6 +53,21 @@ export default function LeadCardPage() {
       await api.delete(`/api/v1/leads/${id}/`)
       router.replace('/leads')
     } finally { setLoading(false) }
+  }
+
+  async function onConvert() {
+    if (!convertPipeline || !convertStage) return
+    setConvertLoading(true)
+    try {
+      const { data } = await api.post(`/api/v1/leads/${id}/convert/`, {
+        pipeline_id: Number(convertPipeline),
+        stage_id: Number(convertStage),
+      })
+      setConvertOpen(false)
+      setConvertPipeline('')
+      setConvertStage('')
+      router.replace(`/deals/${(data as any).deal_id}`)
+    } finally { setConvertLoading(false) }
   }
 
   function userName(id?: number) {
@@ -124,7 +154,12 @@ export default function LeadCardPage() {
             <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M13 3a9 9 0 1 0 9 9h-2a7 7 0 1 1-7-7v3l5-4-5-4v3z"/></svg>
             История
           </button>
-        <button className="btn-primary" disabled={loading} onClick={onDelete}>Удалить</button>
+          {!lead.converted_deal_id ? (
+            <button className="text-blue-700 underline flex items-center gap-1" onClick={()=>setConvertOpen(true)}>
+              Конвертировать в сделку
+            </button>
+          ) : null}
+          <button className="btn-primary" disabled={loading} onClick={onDelete}>Удалить</button>
         </div>
       </div>
       <div className="cloud p-4 grid grid-cols-2 gap-4 text-sm">
@@ -232,6 +267,29 @@ export default function LeadCardPage() {
           </div>
         </div>
       ) : null}
+      {convertOpen && (
+        <div className="fixed inset-0 z-[60] bg-black/30 flex items-center justify-center" onClick={()=>setConvertOpen(false)}>
+          <div className="cloud p-4 w-full max-w-md" onClick={e=>e.stopPropagation()}>
+            <div className="font-medium mb-2">Конвертировать лид в сделку</div>
+            <div className="space-y-2">
+              <select className="w-full cloud p-2 mb-2" value={convertPipeline} onChange={e=>{ setConvertPipeline(e.target.value ? Number(e.target.value) : ''); setConvertStage('') }}>
+                <option value="">Выбрать пайплайн</option>
+                {pipelines.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+              </select>
+              <select className="w-full cloud p-2 mb-2" value={convertStage} onChange={e=>setConvertStage(e.target.value ? Number(e.target.value) : '')} disabled={!convertPipeline}>
+                <option value="">Выбрать стадию</option>
+                {stages.filter(s => convertPipeline ? s.pipeline_id === convertPipeline : true).map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+              </select>
+            </div>
+            <div className="flex gap-2 justify-end mt-2">
+              <button className="cloud p-2" onClick={()=>setConvertOpen(false)}>Отмена</button>
+              <button className="btn-primary" disabled={convertLoading || !convertPipeline || !convertStage} onClick={onConvert}>
+                {convertLoading ? '...' : 'Конвертировать'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

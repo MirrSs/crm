@@ -213,12 +213,16 @@ export default function DealCardPage() {
 
   async function recalcDealAmount() {
     if (!draftDeal) return
-    // try to keep existing currency, otherwise take from first item
-    let currency = draftDeal.currency
-    if (!currency) {
-      currency = products[0]?.currency || services[0]?.currency || catalogProducts[0]?.currency || catalogServices[0]?.currency || 'RUB'
-    }
-    updateDealDraft({ amount: summary.grand, currency })
+    try {
+      const { data } = await api.post(`/api/v1/deals/${id}/recalculate/`)
+      const recalced = data as any
+      updateDealDraft({ amount: recalced.amount, currency: recalced.currency ?? draftDeal.currency })
+      setDeal(recalced)
+      setDraftDeal(recalced)
+      setDealDirty(false)
+      setNotice('Сумма пересчитана')
+      setTimeout(()=>setNotice(null), 2000)
+    } catch {}
   }
 
   if (!deal) return <div className="cloud p-4">Загрузка...</div>

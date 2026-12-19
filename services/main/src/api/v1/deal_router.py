@@ -1,7 +1,7 @@
-from fastapi import APIRouter, Depends, status, Query
+from fastapi import APIRouter, Depends, status, Query, HTTPException
 from typing import Optional
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import update, delete, and_
+from sqlalchemy import update, delete, and_, func, select
 
 from db.postgres.db import get_session
 from fastapi import Security
@@ -181,6 +181,56 @@ async def move_deal(
             session=session,
             pk=deal_id,
             input_data={"stage_id": stage_id, "order_index": order_index},
+            user_id=user.id,
+            account_id=user.account_id,
+        )
+
+
+@deal_router.post("/deals/{deal_id}/recalculate/", response_model=DealSchema)
+async def recalculate_deal(
+    deal_id: int,
+    user = Security(AuthService.get_current_user, scopes=["deals"]),
+    session: AsyncSession = Depends(get_session),
+) -> DealSchema:
+    async with transaction(session):
+        deal = await DealManager.retrieve(id=deal_id, session=session)
+        if getattr(deal, "account_id", None) != user.account_id:
+            raise HTTPException(status_code=404, detail="Object not found")
+
+        products_sum = (
+            await session.scalar(
+                select(func.coalesce(func.sum(DealProduct.quantity * DealProduct.unit_price), 0)).where(
+                    DealProduct.deal_id == deal_id
+                )
+            )
+        ) or 0
+        services_sum = (
+            await session.scalar(
+                select(func.coalesce(func.sum(DealService.quantity * DealService.unit_price), 0)).where(
+                    DealService.deal_id == deal_id
+                )
+            )
+        ) or 0
+
+        items_total = float(products_sum) + float(services_sum)
+
+        discount_type = getattr(deal, "discount_type", None)
+        discount_value = getattr(deal, "discount_value", None) or 0
+        if discount_type == "percent":
+            order_disc = items_total * (float(discount_value) / 100)
+        elif discount_type == "amount":
+            order_disc = float(discount_value)
+        else:
+            order_disc = 0
+
+        grand = max(0, items_total - order_disc)
+
+        currency = getattr(deal, "currency", None)
+
+        return await DealManager.update(
+            session=session,
+            pk=deal_id,
+            input_data={"amount": grand, "currency": currency},
             user_id=user.id,
             account_id=user.account_id,
         )
